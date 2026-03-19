@@ -1,0 +1,31 @@
+---
+- name: Create base directory structure under /opt
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: deploy
+    group: deploy
+    mode: '0755'
+  become: yes
+  loop:
+    - /opt/apps
+    - /opt/infra
+    - /opt/infra/nginx
+    - /opt/infra/nginx/conf.d
+    - /opt/infra/monitoring
+    - /opt/infra/ci-runner
+    - /opt/data
+    - /opt/data/postgres
+    - /opt/data/mysql
+    - /opt/data/redis
+    - /opt/data/minio
+    - /opt/volumes
+    - /opt/logs
+    - /opt/logs/nginx
+    - /opt/logs/apps
+    - /opt/logs/docker
+    - /opt/backups
+    - /opt/backups/postgres
+    - /opt/backups/mysql
+    - /opt/backups/files
+    - /opt/scripts

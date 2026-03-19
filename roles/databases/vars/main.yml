@@ -1,0 +1,39 @@
+---
+# Database Versions
+postgres_version: "16-alpine"
+pgadmin_version: "latest"
+mariadb_version: "10.11"
+phpmyadmin_version: "latest"
+redis_version: "7.2-alpine"
+redisinsight_version: "latest"
+mongodb_version: "4.4.29"
+
+# External (Host) Ports - Using 65000+ range as requested
+postgres_host_port: 65432
+mariadb_host_port: 65306
+redis_host_port: 65379
+mongodb_host_port: 27017
+
+# Internal Ports (Container-to-Container)
+postgres_port: 5432
+mariadb_port: 3306
+redis_port: 6379
+mongodb_port: 27017
+
+# Performance Tuning (Defaults for ~4GB RAM VM)
+# Adjust these in inventory/host_vars if needed
+postgres_shared_buffers: "1GB"
+postgres_effective_cache_size: "3GB"
+postgres_work_mem: "16MB"
+
+mariadb_buffer_pool_size: "2GB"
+mariadb_log_file_size: "512M"
+
+redis_maxmemory: "512mb"
+redis_maxmemory_policy: "allkeys-lru"
+
+# Web UI Ports (Exposed to host or proxied via Nginx)
+pgadmin_host_port: 65050
+phpmyadmin_host_port: 65081
+redisinsight_host_port: 65001
+mongoexpress_host_port: 65082

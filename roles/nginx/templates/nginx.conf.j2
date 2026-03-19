@@ -1,0 +1,48 @@
+user  nginx;
+worker_processes  auto; # Ajuste automático baseado no número de CPUs do host.
+
+error_log  /var/log/nginx/error.log warn;
+pid        /var/run/nginx.pid;
+
+events {
+    worker_connections  1024; # Limite de conexões que cada processo worker pode lidar.
+}
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+
+    # Log format customizado para ingestão via Loki/Promtail.
+    log_format  main  '$remote_addr - $remote_user [$time_local] "$request" '
+                      '$status $body_bytes_sent "$http_referer" '
+                      '"$http_user_agent" "$http_x_forwarded_for"';
+
+    access_log  /var/log/nginx/access.log  main;
+
+    # --- Otimizações de Rede e I/O ---
+    sendfile        on;      # Habilita o uso de sendfile() para eficiência de I/O.
+    tcp_nopush     on;       # Envia cabeçalhos HTTP em um único pacote.
+    tcp_nodelay    on;       # Melhora a latência de pequenos pacotes.
+    keepalive_timeout  65;    # Tempo de espera para conexões persistentes.
+    types_hash_max_size 2048;
+    server_tokens off;        # Oculta a versão do Nginx (Medida de Segurança).
+
+    # --- Enterprise Security Headers (Padrão de Hardening) ---
+    add_header X-Frame-Options "SAMEORIGIN" always; # Evita Clickjacking
+    add_header X-XSS-Protection "1; mode=block" always; # Bloqueia ataques XSS
+    add_header X-Content-Type-Options "nosniff" always; # Evita sniffing de MIME-type
+    add_header Referrer-Policy "no-referrer-when-downgrade" always;
+    add_header Content-Security-Policy "default-src 'self' http: https: data: blob: 'unsafe-inline'" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always; # Força HTTPS
+
+    # --- Compressão Gzip (Economia de Banda e Performance) ---
+    gzip on;
+    gzip_disable "msie6";
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 6; # Equilíbrio ideal entre compressão e uso de CPU.
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
+
+    # --- Inclusão de Configurações Dinâmicas (Subdomínios e Upstreams) ---
+    include /etc/nginx/conf.d/*.conf;
+}

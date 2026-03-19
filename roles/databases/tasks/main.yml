@@ -1,0 +1,145 @@
+---
+- name: Standardize cluster-wide host resolution
+  lineinfile:
+    path: /etc/hosts
+    line: >-
+      {% set target_ip = remote_endpoints[item] if replication_network_mode == 'remote' else (hostvars[item].ansible_host | default(item)) %}
+      {{ target_ip }} {{ item }} mongodb-node-{{ target_ip | replace('.', '-') }}
+    state: present
+  loop: "{{ groups['ubuntu'] + groups['standalone'] | default([]) }}"
+  become: yes
+
+- name: Create Database directory structure
+  file:
+    path: "{{ item.path | default(item) }}"
+    state: directory
+    owner: "{{ item.owner | default('deploy') }}"
+    group: "{{ item.group | default('deploy') }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop:
+    - /opt/infra/databases
+    - /opt/infra/databases/postgres
+    - /opt/infra/databases/mariadb
+    - /opt/infra/databases/redis
+    - /opt/infra/databases/mongodb
+    - { path: '/opt/backups/postgres/archive', owner: '70', group: '70' }
+  become: yes
+
+- name: Ensure data directories exist
+  file:
+    path: "/opt/data/{{ item.path | default(item) }}"
+    state: directory
+    owner: "{{ item.owner | default('999') }}"
+    group: "{{ item.group | default('999') }}"
+    mode: "{{ item.mode | default('0700') }}"
+    recurse: yes
+  loop:
+    - { path: 'postgres', owner: '70', group: '70' }
+    - mariadb
+    - redis
+    - mongodb
+  become: yes
+
+- name: Enforce strict PostgreSQL permissions
+  shell: |
+    chown -R 70:70 /opt/data/postgres
+    chmod -R 700 /opt/data/postgres
+    chown -R 70:70 /opt/backups/postgres/archive
+    chmod -R 700 /opt/backups/postgres/archive
+  become: yes
+
+- name: Deploy tuned configurations
+  template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: deploy
+    group: deploy
+  loop:
+    - { src: 'postgresql.conf.j2', dest: '/opt/infra/databases/postgres/postgresql.conf' }
+    - { src: 'pg_hba.conf.j2', dest: '/opt/infra/databases/postgres/pg_hba.conf' }
+    - { src: 'my.cnf.j2', dest: '/opt/infra/databases/mariadb/my.cnf' }
+    - { src: 'my-exporter.cnf.j2', dest: '/opt/infra/databases/mariadb/.my.cnf' }
+    - { src: 'redis.conf.j2', dest: '/opt/infra/databases/redis/redis.conf' }
+  become: yes
+
+- name: Deploy MongoDB Replica Set Keyfile
+  copy:
+    content: "{{ mongodb_key }}"
+    dest: /opt/infra/databases/mongodb/mongodb.key
+    owner: '999'
+    group: '999'
+    mode: '0400'
+  become: yes
+
+- name: Deploy MongoDB Replica Set Init Script
+  copy:
+    src: mongodb-init-rs.sh
+    dest: /opt/infra/databases/mongodb/mongodb-init-rs.sh
+    owner: '999'
+    group: '999'
+    mode: '0755'
+  become: yes
+
+- name: Deploy Database docker-compose
+  template:
+    src: docker-compose.yml.j2
+    dest: /opt/infra/databases/docker-compose.yml
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Create Nginx configs for Database UIs
+  template:
+    src: "db_ui.conf.j2"
+    dest: "/opt/infra/nginx/conf.d/{{ item.name }}.conf"
+    owner: deploy
+    group: deploy
+  loop:
+    - { name: 'pgadmin', service: 'sys_pgadmin', port: 80 }
+    - { name: 'pma', service: 'sys_phpmyadmin', port: 80 }
+    - { name: 'redis', service: 'sys_redisinsight', port: 8001 }
+    - { name: 'mongo', service: 'sys_mongoexpress', port: 8081 }
+  become: yes
+
+- name: Start Database Stack
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/databases
+    state: present
+  become: yes
+
+- name: Create Replication users
+  shell: |
+    # PostgreSQL: Create user if not exists, then set password.
+    docker exec sys_db_postgres psql -U {{ postgres_user }} -d postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_user WHERE usename = 'replica') THEN CREATE USER replica REPLICATION; END IF; END \$\$;"
+    docker exec sys_db_postgres psql -U {{ postgres_user }} -d postgres -c "ALTER USER replica WITH REPLICATION LOGIN PASSWORD '{{ postgres_password }}';"
+    
+    # MariaDB: Create or Update replication user
+    docker exec sys_db_mariadb mysql -u root -p{{ mariadb_root_password }} -e "CREATE USER IF NOT EXISTS 'replica'@'%' IDENTIFIED BY '{{ mariadb_password }}'; ALTER USER 'replica'@'%' IDENTIFIED BY '{{ mariadb_password }}'; GRANT REPLICATION SLAVE ON *.* TO 'replica'@'%';"
+  become: yes
+  ignore_errors: yes
+
+- name: Initialize MongoDB Replica Set
+  shell: |
+    docker exec sys_db_mongodb mongo -u {{ mongodb_root_user }} -p {{ mongodb_root_password }} --authenticationDatabase admin --eval "
+      try {
+        if (rs.status().ok) {
+          print('Replica set already initialized');
+        }
+      } catch (e) {
+        const target_ip = '{{ (remote_endpoints[inventory_hostname] if replication_network_mode == 'remote' else (hostvars[inventory_hostname].ansible_host | default(inventory_hostname))) }}';
+        const host_name = 'mongodb-node-' + target_ip.replace(/\./g, '-') + ':27017';
+        rs.initiate({
+          _id: 'rs0',
+          members: [{ _id: 0, host: host_name }]
+        });
+      }
+    "
+  when: (groups['ubuntu'] | length > 0 and inventory_hostname == groups['ubuntu'][0]) or inventory_hostname in groups['standalone'] | default([])
+  become: yes
+  ignore_errors: yes
+
+- name: Restart Nginx to apply UI configs
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/nginx
+    state: restarted
+  become: yes

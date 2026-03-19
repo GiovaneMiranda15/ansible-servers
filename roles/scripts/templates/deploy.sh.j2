@@ -1,0 +1,31 @@
+#!/bin/bash
+# /opt/scripts/deploy.sh
+# Usage: ./deploy.sh <app_path_relative_to_apps>
+
+APP=$1
+APPS_DIR="/opt/apps"
+
+if [ -z "$APP" ]; then
+    echo "Usage: $0 <app_name>"
+    exit 1
+fi
+
+TARGET_DIR="$APPS_DIR/$APP"
+
+if [ ! -d "$TARGET_DIR" ]; then
+    echo "Error: Directory $TARGET_DIR not found."
+    exit 1
+fi
+
+echo "Deploying application at $TARGET_DIR..."
+cd $TARGET_DIR
+
+if [ ! -f "docker-compose.yml" ]; then
+    echo "Error: docker-compose.yml not found in $TARGET_DIR"
+    exit 1
+fi
+
+docker compose pull
+docker compose up -d --remove-orphans
+
+echo "Deployment of $APP finished."

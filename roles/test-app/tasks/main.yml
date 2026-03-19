@@ -1,0 +1,53 @@
+---
+- name: Ensure Apps directory exists
+  file:
+    path: /opt/apps
+    state: directory
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Create Test App directory
+  file:
+    path: /opt/apps/test-app
+    state: directory
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Copy App code
+  copy:
+    src: "../app-example/"
+    dest: /opt/apps/test-app/
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Deploy Test App docker-compose (server-aware)
+  template:
+    src: docker-compose.yml.j2
+    dest: /opt/apps/test-app/docker-compose.yml
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Deploy Nginx config for Test App
+  template:
+    src: nginx.conf.j2
+    dest: /opt/infra/nginx/conf.d/test-app.conf
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Start Test App
+  community.docker.docker_compose_v2:
+    project_src: /opt/apps/test-app
+    state: present
+    build: always
+  become: yes
+
+- name: Restart Nginx to apply App config
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/nginx
+    state: restarted
+  become: yes

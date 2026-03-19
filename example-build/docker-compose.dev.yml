@@ -1,0 +1,19 @@
+services:
+  api-inventario:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: api-inventario-dev
+    ports:
+      - "${PORT}:${PORT}"
+    environment:
+      - NODE_ENV=development
+      - TZ=America/Cuiaba
+      - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@localhost:5432/${DATABASE_NAME}?sslmode=disable
+      - JWT_SECRET=${JWT_SECRET}
+    networks:
+      - web-network
+
+networks:
+  web-network:
+    external: true

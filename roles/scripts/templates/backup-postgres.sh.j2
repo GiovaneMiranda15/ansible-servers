@@ -1,0 +1,33 @@
+#!/bin/bash
+# /opt/scripts/backup-postgres.sh
+# Usage: ./backup-postgres.sh <container_name> <db_user> <db_name>
+
+CONTAINER=$1
+USER=$2
+DB=$3
+DATE=$(date +%Y%m%d_%H%M%S)
+DEST="/opt/backups/postgres/${CONTAINER}_${DB}_${DATE}.sql"
+
+if [ -z "$CONTAINER" ] || [ -z "$USER" ] || [ -z "$DB" ]; then
+    echo "Usage: $0 <container_name> <db_user> <db_name>"
+    exit 1
+fi
+
+echo "Starting backup of $DB from $CONTAINER..."
+docker exec $CONTAINER pg_dump -U $USER $DB > $DEST
+
+if [ $? -eq 0 ]; then
+    echo "Backup completed: $DEST"
+    # Keep only last 7 days of backups
+    find /opt/backups/postgres -name "*.sql" -mtime +7 -delete
+    
+    # --- REMOTE SYNC EXAMPLE ---
+    # Uncomment and configure these variables to send backups to another server
+    # REMOTE_USER="Company-backup"
+    # REMOTE_HOST="backup-server.local"
+    # REMOTE_PATH="/backups/crm-server/"
+    # rsync -avz -e "ssh -p 22" $DEST ${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_PATH}
+else
+    echo "Backup failed!"
+    exit 1
+fi

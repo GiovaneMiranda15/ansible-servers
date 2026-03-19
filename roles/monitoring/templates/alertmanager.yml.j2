@@ -1,0 +1,48 @@
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: '{{ alertmanager_smtp_host }}'
+  smtp_from: '{{ alertmanager_email_from }}'
+  smtp_auth_username: '{{ alertmanager_smtp_user }}'
+  smtp_auth_password: '{{ alertmanager_smtp_password }}'
+  smtp_require_tls: false
+  smtp_hello: '{{ server_domain }}'
+
+route:
+  group_by: ['alertname']
+  group_wait: 10s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'email-Company'
+
+receivers:
+- name: 'email-Company'
+  email_configs:
+  - to: '{{ alertmanager_email_to }}'
+    from: '{{ alertmanager_email_from }}'
+    require_tls: false
+    send_resolved: true
+    headers:
+      Subject: '{% raw %}{{ if eq .Status "firing" }}🚨 ALERTA{{ else }}✅ RESOLVIDO{{ end }}: {{ .CommonLabels.alertname }}{% endraw %}'
+    html: |
+      <html>
+      <body>
+          <h2>{% raw %}{{ if eq .Status "firing" }}🚨 ALERTA: Problema Detectado{{ else }}✅ RESOLVIDO: Sistema Normal{{ end }}{% endraw %}</h2>
+          <hr>
+          {% raw %}{{ range .Alerts }}{% endraw %}
+              <p>
+                  <strong>Alerta:</strong> {% raw %}{{ .Labels.alertname }}{% endraw %}<br>
+                  <strong>Status:</strong> {% raw %}{{ .Status }}{% endraw %}<br>
+                  {% raw %}{{ if .Labels.name }}{% endraw %}<strong>Container:</strong> {% raw %}{{ .Labels.name }}{% endraw %}<br>{% raw %}{{ end }}{% endraw %}
+                  <strong>Início:</strong> {% raw %}{{ .StartsAt.Format "02/01/2006 15:04:05" }}{% endraw %}<br>
+                  <strong>Descrição:</strong> {% raw %}{{ .Annotations.description }}{% endraw %}
+              </p>
+              <p>
+                  <a href="https://grafana.{{ server_domain }}/explore?orgId=1&left=%5B%22now-1h%22,%22now%22,%22Loki%22,%7B%22expr%22:%22%7Bcontainer_name%3D%5C%22{% raw %}{{ .Labels.name }}{% endraw %}%5C%22%7D%22%7D%5D">👁️ Ver Logs no Grafana</a> | 
+                  <a href="https://portainer.{{ server_domain }}">🐳 Gerenciar no Portainer</a>
+              </p>
+              <hr>
+          {% raw %}{{ end }}{% endraw %}
+          <br>
+          <small>Sistema de Monitoramento Company Infrastructure Infrastructure</small>
+      </body>
+      </html>

@@ -1,0 +1,18 @@
+---
+- name: Setup and Provision Standardized Ubuntu Server
+  hosts: ubuntu, standalone
+  become: yes
+  roles:
+    - { role: common, tags: [common] }
+    - { role: structure, tags: [structure] }
+    - { role: security, tags: [security] }
+    - { role: docker, tags: [docker] }
+    - { role: nginx, tags: [nginx] }
+    - { role: databases, tags: [databases] }
+    - { role: logging, tags: [logging] }
+    - { role: monitoring, tags: [monitoring] }
+    - { role: management, tags: [management] }
+    - { role: azure-agent, tags: [azure-agent] }
+    - { role: apps, tags: [apps] }
+    - { role: test-app, tags: [test-app] }
+    - { role: scripts, tags: [scripts] }

@@ -1,0 +1,269 @@
+services:
+  # --- PostgreSQL + pgAdmin ---
+  sys_db_postgres:
+    image: postgres:{{ postgres_version }}
+    container_name: sys_db_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-db-user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-db-password}
+      POSTGRES_DB: ${POSTGRES_DB:-app_db}
+    ports:
+      - "{{ postgres_host_port }}:{{ postgres_port }}"
+    deploy:
+      resources:
+        limits:
+          cpus: "{{ db_cpu_limit }}"
+          memory: "{{ db_memory_limit }}"
+        reservations:
+          memory: "{{ db_memory_reservation }}"
+    volumes:
+      - /opt/data/postgres:/var/lib/postgresql/data
+      - /opt/backups/postgres/archive:/archive
+      - /etc/localtime:/etc/localtime:ro
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "hba_file=/etc/postgresql/pg_hba.conf"]
+    networks:
+      - db-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-db-user} -d ${POSTGRES_DB:-app_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  sys_pgadmin:
+    image: dpage/pgadmin4:{{ pgadmin_version }}
+    container_name: sys_pgadmin
+    restart: unless-stopped
+    ports:
+      - "{{ pgadmin_host_port }}:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin-password}
+    networks:
+      - web-network
+      - db-network
+    depends_on:
+      sys_db_postgres:
+        condition: service_healthy
+
+  # --- MariaDB + phpMyAdmin ---
+  sys_db_mariadb:
+    image: mariadb:{{ mariadb_version }}
+    container_name: sys_db_mariadb
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:-db-password}
+      MARIADB_DATABASE: ${MARIADB_DATABASE:-app_db}
+      MARIADB_USER: ${MARIADB_USER:-db-user}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:-db-password}
+    ports:
+      - "{{ mariadb_host_port }}:{{ mariadb_port }}"
+    deploy:
+      resources:
+        limits:
+          cpus: "{{ db_cpu_limit }}"
+          memory: "{{ db_memory_limit }}"
+        reservations:
+          memory: "{{ db_memory_reservation }}"
+    volumes:
+      - /opt/data/mariadb:/var/lib/mysql
+      - /etc/localtime:/etc/localtime:ro
+      - ./mariadb/my.cnf:/etc/mysql/my.cnf:ro
+    networks:
+      - db-network
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h localhost -p${MARIADB_ROOT_PASSWORD:-db-password}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  sys_phpmyadmin:
+    image: phpmyadmin:{{ phpmyadmin_version }}
+    container_name: sys_phpmyadmin
+    restart: unless-stopped
+    ports:
+      - "{{ phpmyadmin_host_port }}:80"
+    environment:
+      PMA_HOST: sys_db_mariadb
+      PMA_ARBITRARY: 1
+    networks:
+      - web-network
+      - db-network
+    depends_on:
+      sys_db_mariadb:
+        condition: service_healthy
+
+  # --- Redis + RedisInsight ---
+  sys_db_redis:
+    image: redis:{{ redis_version }}
+    container_name: sys_db_redis
+    restart: unless-stopped
+    ports:
+      - "{{ redis_host_port }}:{{ redis_port }}"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.2"
+          memory: "256MB"
+        reservations:
+          memory: "64MB"
+    volumes:
+      - /opt/data/redis:/data
+      - /etc/localtime:/etc/localtime:ro
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--appendonly", "yes"]
+    networks:
+      - db-network
+
+  sys_redisinsight:
+    image: redis/redisinsight:{{ redisinsight_version }}
+    container_name: sys_redisinsight
+    restart: unless-stopped
+    ports:
+      - "{{ redisinsight_host_port }}:8001"
+    networks:
+      - web-network
+      - db-network
+    depends_on:
+      - sys_db_redis
+
+  # --- MongoDB + Mongo Express ---
+  sys_db_mongodb:
+    image: mongo:{{ mongodb_version }}
+    container_name: sys_db_mongodb
+    hostname: mongodb-node-{{ (remote_endpoints[inventory_hostname] if replication_network_mode == 'remote' else (hostvars[inventory_hostname].ansible_host | default(inventory_hostname))) | replace('.', '-') }}
+    extra_hosts:
+{% for host in groups['ubuntu'] + groups['standalone'] | default([]) %}
+{% set target_ip = remote_endpoints[host] if replication_network_mode == 'remote' else (hostvars[host].ansible_host | default(host)) %}
+      - "mongodb-node-{{ target_ip | replace('.', '-') }}:{{ target_ip }}"
+{% endfor %}
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-db-user}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-db-password}
+    ports:
+      - "{{ mongodb_host_port }}:{{ mongodb_port }}"
+    deploy:
+      resources:
+        limits:
+          cpus: "{{ db_cpu_limit }}"
+          memory: "{{ db_memory_limit }}"
+        reservations:
+          memory: "{{ db_memory_reservation }}"
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/data/configdb/mongodb.key"]
+    volumes:
+      - /opt/data/mongodb:/data/db
+      - /etc/localtime:/etc/localtime:ro
+      - /opt/infra/databases/mongodb/mongodb.key:/data/configdb/mongodb.key
+      - /opt/infra/databases/mongodb/mongodb-init-rs.sh:/docker-entrypoint-initdb.d/mongodb-init-rs.sh:ro
+    networks:
+      db-network:
+        aliases:
+          - "mongodb-node-{{ (remote_endpoints[inventory_hostname] if replication_network_mode == 'remote' else (hostvars[inventory_hostname].ansible_host | default(inventory_hostname))) | replace('.', '-') }}"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mongo --username ${MONGO_ROOT_USER:-db-user} --password ${MONGO_ROOT_PASSWORD:-db-password} --authenticationDatabase admin --eval \"db.adminCommand('ping').ok\" --quiet | grep 1"
+        ]
+      interval: 15s
+      timeout: 15s
+      retries: 20
+      start_period: 120s
+
+  sys_mongoexpress:
+    image: mongo-express:latest
+    container_name: sys_mongoexpress
+    restart: unless-stopped
+    ports:
+      - "{{ mongoexpress_host_port }}:8081"
+    environment:
+      ME_CONFIG_MONGODB_ADMINUSERNAME: ${MONGO_ROOT_USER:-db-user}
+      ME_CONFIG_MONGODB_ADMINPASSWORD: ${MONGO_ROOT_PASSWORD:-db-password}
+{% set primary_host = groups['ubuntu'][0] %}
+{% set primary_ip = remote_endpoints[primary_host] if replication_network_mode == 'remote' else (hostvars[primary_host].ansible_host | default(primary_host)) %}
+      ME_CONFIG_MONGODB_URL: mongodb://${MONGO_ROOT_USER:-db-user}:${MONGO_ROOT_PASSWORD:-db-password}@mongodb-node-{{ primary_ip | replace('.', '-') }}:27017/?authSource=admin
+      ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_ROOT_USER:-db-user}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_ROOT_PASSWORD:-db-password}
+    extra_hosts:
+{% for host in groups['ubuntu'] + groups['standalone'] | default([]) if host != inventory_hostname %}
+{% set target_ip = remote_endpoints[host] if replication_network_mode == 'remote' else (hostvars[host].ansible_host | default(host)) %}
+      - "mongodb-node-{{ target_ip | replace('.', '-') }}:{{ target_ip }}"
+{% endfor %}
+    networks:
+      - web-network
+      - db-network
+    depends_on:
+      sys_db_mongodb:
+        condition: service_healthy
+
+  # --- Exporters ---
+  sys_exporter_postgres:
+    image: prometheuscommunity/postgres-exporter:latest
+    container_name: sys_exporter_postgres
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER:-db-user}:${POSTGRES_PASSWORD:-db-password}@sys_db_postgres:5432/${POSTGRES_DB:-app_db}?sslmode=disable"
+    networks:
+      - db-network
+    depends_on:
+      sys_db_postgres:
+        condition: service_healthy
+
+  sys_exporter_mariadb:
+    image: prom/mysqld-exporter:v0.15.0
+    container_name: sys_exporter_mariadb
+    restart: unless-stopped
+    volumes:
+      - /opt/infra/databases/mariadb/.my.cnf:/.my.cnf:ro
+    networks:
+      - db-network
+    depends_on:
+      sys_db_mariadb:
+        condition: service_healthy
+
+  sys_exporter_redis:
+    image: oliver006/redis_exporter:latest
+    container_name: sys_exporter_redis
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: "redis://sys_db_redis:6379"
+    networks:
+      - db-network
+    depends_on:
+      - sys_db_redis
+
+  sys_exporter_mongodb:
+    image: percona/mongodb_exporter:0.40
+    container_name: sys_exporter_mongodb
+    restart: unless-stopped
+    environment:
+      MONGODB_URI: "mongodb://${MONGO_ROOT_USER:-db-user}:${MONGO_ROOT_PASSWORD:-db-password}@sys_db_mongodb:27017/?replicaSet=rs0&authSource=admin"
+    extra_hosts:
+{% for host in groups['ubuntu'] + groups['standalone'] | default([]) if host != inventory_hostname %}
+{% set target_ip = remote_endpoints[host] if replication_network_mode == 'remote' else (hostvars[host].ansible_host | default(host)) %}
+      - "mongodb-node-{{ target_ip | replace('.', '-') }}:{{ target_ip }}"
+{% endfor %}
+    networks:
+      - db-network
+    depends_on:
+      sys_db_mongodb:
+        condition: service_healthy
+
+networks:
+  web-network:
+    external: true
+  db-network:
+    external: true

@@ -1,0 +1,29 @@
+# Redis Performance Tuning
+# Optimized for {{ server_domain }}
+
+# Memory Management
+maxmemory {{ redis_maxmemory | default('512mb') }}
+maxmemory-policy {{ redis_maxmemory_policy | default('allkeys-lru') }}
+
+# Persistance
+save 900 1
+save 300 10
+save 60 10000
+
+# Security (Internal Only)
+bind 0.0.0.0
+protected-mode yes
+requirepass {{ redis_password | default('your-company') }}
+
+# Performance
+tcp-keepalive 300
+timeout 0
+databases 16
+
+{% if inventory_hostname in groups['replica'] %}
+# Replication Settings
+{% set primary_host = groups['primary'][0] %}
+{% set primary_ip = remote_endpoints[primary_host] if replication_network_mode == 'remote' else (hostvars[primary_host].ansible_host | default(primary_host)) %}
+replicaof {{ primary_ip }} 6379
+masterauth {{ redis_password | default('your-company') }}
+{% endif %}

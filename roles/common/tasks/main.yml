@@ -1,0 +1,74 @@
+---
+- name: Update apt cache
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+
+- name: Set system timezone
+  timezone:
+    name: "{{ timezone | default('America/Campo_Grande') }}"
+  tags: [common]
+
+- name: Install common packages
+  apt:
+    name:
+      - curl
+      - git
+      - vim
+      - htop
+      - ufw
+      - software-properties-common
+      - ca-certificates
+      - gnupg
+      - lsb-release
+    state: present
+
+- name: Configure UFW
+  ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop:
+    - 22
+    - 80
+    - 443
+    - 9100
+
+- name: Enable UFW
+  ufw:
+    state: enabled
+
+- name: Create deploy user
+  user:
+    name: deploy
+    shell: /bin/bash
+    groups: sudo
+    append: yes
+    create_home: yes
+
+- name: Allow deploy user to use sudo without password
+  lineinfile:
+    path: /etc/sudoers
+    line: "deploy ALL=(ALL) NOPASSWD:ALL"
+    validate: "visudo -cf %s"
+
+- name: Allow your-company user to use sudo rsync without password
+  lineinfile:
+    path: /etc/sudoers
+    line: "your-company ALL=(ALL) NOPASSWD:/usr/bin/rsync"
+    validate: "visudo -cf %s"
+
+- name: Add local host entries for subdomains
+  lineinfile:
+    path: /etc/hosts
+    line: "127.0.0.1 {{ item }}.{{ server_domain }}"
+    state: present
+  loop:
+    - pgadmin
+    - pma
+    - redis
+    - mongo
+    - portainer
+    - grafana
+    - prometheus
+    - loki

@@ -1,0 +1,88 @@
+---
+- name: Install Fail2Ban
+  apt:
+    name: fail2ban
+    state: present
+  become: yes
+
+- name: Configure Fail2Ban for SSH
+  template:
+    src: jail.local.j2
+    dest: /etc/fail2ban/jail.local
+  become: yes
+  notify: Restart Fail2Ban
+
+- name: Change SSH Port
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?Port'
+    line: "Port {{ ssh_port | default(22) }}"
+  become: yes
+  when: (ssh_port | default(22)) | int != 22
+
+- name: Disable SSH Password Authentication
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PasswordAuthentication'
+    line: "PasswordAuthentication no"
+  become: yes
+
+- name: Ensure SSH Port is open in UFW
+  ufw:
+    rule: allow
+    port: "{{ ssh_port | default(22) | string }}"
+    proto: tcp
+  become: yes
+
+- name: Create SSH socket drop-in directory
+  file:
+    path: /etc/systemd/system/ssh.socket.d
+    state: directory
+  become: yes
+
+- name: Configure SSH socket drop-in for custom port
+  copy:
+    content: |
+      [Socket]
+      ListenStream=
+      ListenStream=0.0.0.0:{{ ssh_port | default(22) }}
+      ListenStream=[::]:{{ ssh_port | default(22) }}
+    dest: /etc/systemd/system/ssh.socket.d/addresses.conf
+  become: yes
+  when: (ssh_port | default(22)) | int != 22
+
+- name: Reload systemd daemon
+  systemd:
+    daemon_reload: yes
+  become: yes
+
+- name: Restart SSH socket (Ubuntu 24.04+)
+  service:
+    name: ssh.socket
+    state: restarted
+  become: yes
+  ignore_errors: yes
+  when: (ssh_port | default(22)) | int != 22
+
+- name: Restart SSH service
+  service:
+    name: ssh
+    state: restarted
+  become: yes
+  when: (ssh_port | default(22)) | int != 22
+
+# Removed redundant restart task
+
+- name: Wait for SSH to respond
+  wait_for:
+    port: "{{ ssh_port | default(22) }}"
+    host: "{{ inventory_hostname }}"
+    timeout: 30
+  delegate_to: localhost
+  become: no
+  when: (ssh_port | default(22)) | int != 22
+
+- name: Update ansible_port fact if using custom port
+  set_fact:
+    ansible_port: "{{ ssh_port | default(22) }}"
+  when: (ssh_port | default(22)) | int != 22

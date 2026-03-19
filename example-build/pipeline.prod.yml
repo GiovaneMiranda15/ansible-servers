@@ -1,0 +1,107 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  name: Servidor
+  demands: agent.name -equals servidor-Company-Infrastructure
+
+variables:
+  - group: Company-Infrastructure
+  - name: IMAGE_TAG
+    value: "$(Build.SourceVersion)"
+  - name: ACR_LOGIN
+    value: dockerCompany.azurecr.io
+  - name: ACR_REPOSITORY
+    value: api-inventario
+  - name: ACR_IMAGE
+    value: $(ACR_LOGIN)/$(ACR_REPOSITORY)
+
+stages:
+  # ---------- BUILD & PUSH ----------
+  - stage: BuildAndPush
+    jobs:
+      - job: BuildJob
+        steps:
+          - task: Docker@2
+            displayName: "Build and Push Docker Image"
+            inputs:
+              containerRegistry: "SERVICE_CONNECTION_DOCKER"
+              repository: $(ACR_REPOSITORY)
+              command: "buildAndPush"
+              Dockerfile: "$(Build.SourcesDirectory)/Dockerfile"
+              buildContext: "$(Build.SourcesDirectory)"
+              tags: |
+                $(IMAGE_TAG)
+                latest
+
+  # ---------- DEPLOY ----------
+  - stage: Deploy
+    dependsOn: BuildAndPush
+    jobs:
+      - job: DeployJob
+        steps:
+          - script: |
+              echo "Copiando arquivos para pasta de deploy..."
+              mkdir -p /home/your-company/servidor/sistemas/inventario
+              cp .env.prod /home/your-company/servidor/sistemas/inventario/.env
+              cp docker-compose.prod.yml /home/your-company/servidor/sistemas/inventario/docker-compose.yml
+            displayName: "Preparar ambiente"
+
+          - script: |
+              echo "$(ACR_PASSWORD)" | docker login $(ACR_LOGIN) -u $(ACR_USERNAME) --password-stdin
+              docker pull $(ACR_IMAGE):${IMAGE_TAG}
+
+              echo "Adicionando segredos ao arquivo .env..."
+              echo "" >> /home/your-company/servidor/sistemas/inventario/.env
+              echo "PG_USER=${PG_USER}" >> /home/your-company/servidor/sistemas/inventario/.env
+              echo "PG_PASSWORD=${PG_PASSWORD}" >> /home/your-company/servidor/sistemas/inventario/.env
+              echo "JWT_SECRET=${JWT_SECRET}" >> /home/your-company/servidor/sistemas/inventario/.env
+
+              echo "Iniciando atualização dos containers..."
+              docker compose -f /home/your-company/servidor/sistemas/inventario/docker-compose.yml down || true
+              docker compose -f /home/your-company/servidor/sistemas/inventario/docker-compose.yml up -d --remove-orphans
+            displayName: "Atualizar containers"
+            env:
+              PG_USER: $(PG_USER)
+              PG_PASSWORD: $(PG_PASS)
+              JWT_SECRET: $(JWT_SECRET)
+
+          - script: |
+              echo "Limpando imagens antigas e desatualizadas..."
+              docker image prune -af --filter "until=2h"
+              REPO="${ACR_IMAGE}"
+              CURRENT="${IMAGE_TAG}"
+
+              for img in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E "^${REPO}:" || true); do
+                tag="${img##*:}"
+                # pular tag atual e latest
+                if [ "$tag" = "$CURRENT" ] || [ "$tag" = "latest" ]; then
+                  continue
+                fi
+
+                # se não houver nenhum container (rodando ou parado) usando essa imagem, removê-la
+                if [ -z "$(docker ps -a --filter "ancestor=${img}" -q)" ]; then
+                  echo "Removendo imagem não usada: ${img}"
+                  docker rmi -f "${img}" || true
+                else
+                  echo "Ignorando ${img} (usada por container)"
+                fi
+              done
+            displayName: "Limpar Imagens Antigas"
+
+          - script: |
+              echo "Verificando status dos containers..."
+              docker compose -f /home/your-company/servidor/sistemas/inventario/docker-compose.yml ps
+            displayName: "Verificar Containers"
+
+          - script: |
+              echo "Limpando arquivos temporários..."
+              rm -rf /home/your-company/servidor/sistemas/inventario/docker-compose.yml
+              rm -rf /home/your-company/servidor/sistemas/inventario/.env
+            displayName: "Limpar Arquivos Temporários"
+
+          - script: |
+              echo "Deploy concluído com sucesso!"
+            displayName: "Finalizar Deploy"

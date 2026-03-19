@@ -1,0 +1,58 @@
+---
+# System Settings
+timezone: "America/Campo_Grande"
+
+# Nginx / Certbot Variables
+server_domain: "example.com" # Altere para o seu domínio (ex: sistema.Company.com.br)
+certbot_email: "admin@example.com"
+
+# Monitoring Variables (Grafana / Alertmanager)
+grafana_admin_password: "admin-password"
+alertmanager_email_to: "alerts@example.com"
+alertmanager_email_from: "no-reply@example.com"
+alertmanager_smtp_host: "smtp.example.com:587"
+alertmanager_smtp_user: "no-reply@example.com"
+alertmanager_smtp_password: "your-smtp-password"
+alertmanager_smtp_auth_identity: ""
+
+# Database Credentials
+mongodb_root_user: "db-user"
+mongodb_root_password: "db-password"
+mongodb_key: "REPLACED_WITH_SECURE_KEY_FOR_REPLICATION"
+postgres_user: "db-user"
+postgres_password: "db-password"
+postgres_db: "app_db"
+mariadb_root_password: "db-password"
+mariadb_user: "db-user"
+mariadb_password: "db-password"
+redis_password: "db-password"
+
+# SSH Settings
+ssh_port: 22
+
+# Database Resource Limits (Per Container)
+db_memory_limit: "1GB"
+db_memory_reservation: "512MB"
+db_cpu_limit: "0.5"
+
+# Internal DB Tuning (Conservative for stability)
+postgres_shared_buffers: "256MB"
+postgres_effective_cache_size: "1GB"
+mariadb_buffer_pool_size: "512MB"
+
+# Hybrid Networking / Multi-Site Settings
+# mode: 'internal' (Default, local IPs) | 'remote' (Public/VPN IPs)
+replication_network_mode: "remote"
+
+# Mapeamento de IPs para cenários remotos/VPN.
+# Se o modo for 'remote', estes IPs substituirão os IPs do inventário no /etc/hosts.
+remote_endpoints:
+  "ssh-dev.example.com": "10.0.0.10"
+  "ssh-prod.example.com": "10.0.0.20"
+  "ssh-dr.example.com": "10.0.0.30"
+
+# Azure Agent Variables
+azure_org_url: "https://dev.azure.com/YourOrganization"
+azure_agent_pool: "default"
+azure_agent_name: "agent-{{ name }}"
+azure_agent_token: "YOUR_AZURE_DEVOPS_TOKEN"

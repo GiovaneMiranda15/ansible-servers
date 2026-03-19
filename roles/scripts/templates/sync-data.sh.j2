@@ -1,0 +1,26 @@
+#!/bin/bash
+
+# sync-data.sh - Sync /opt/data to a secondary server for HA
+# Usage: ./sync-data.sh <secondary_ip>
+
+SECONDARY_IP=$1
+DATA_DIR="/opt/data"
+SSH_PORT={{ ssh_port | default(22) }}
+REMOTE_USER="{{ ansible_user }}"
+
+if [ -z "$SECONDARY_IP" ]; then
+    echo "Usage: $0 <secondary_ip>"
+    exit 1
+fi
+
+echo "Starting data synchronization to $SECONDARY_IP..."
+
+    # Sync /opt/data using sudo to preserve permissions and access all folders
+    sudo rsync -avz -e "ssh -p $SSH_PORT -i /home/{{ ansible_user }}/.ssh/id_rsa -o StrictHostKeyChecking=no" \
+        --rsync-path="sudo rsync" \
+        --exclude '*/log/*' \
+        --exclude '*/cache/*' \
+        "$DATA_DIR/" \
+        "$REMOTE_USER@$SECONDARY_IP:$DATA_DIR/"
+
+echo "Synchronization complete!"

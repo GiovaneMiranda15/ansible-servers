@@ -1,0 +1,50 @@
+[mysqld]
+# --- MariaDB Performance Tuning ---
+# Optimized for workload on {{ server_domain }}
+
+# Buffer Pool Size: Idealmente 50-70% da RAM total disponível para o container.
+innodb_buffer_pool_size = {{ mariadb_buffer_pool_size | default('2GB') }}
+innodb_log_file_size = {{ mariadb_log_file_size | default('512M') }}
+
+# innodb_flush_log_at_trx_commit: 
+# 0: log escrito/flush a cada segundo (performance extrema, risco de perda de 1s de dados)
+# 1: log escrito/flush a cada commit (segurança máxima, ACID completo)
+# 2: log escrito a cada commit, flush a cada segundo (balanceado, boa performance)
+innodb_flush_log_at_trx_commit = 2 
+innodb_flush_method = O_DIRECT
+innodb_thread_concurrency = 0
+
+# --- Connections ---
+max_connections = 100
+thread_cache_size = 50
+
+# --- Cache & Optimization ---
+query_cache_type = 0
+query_cache_size = 0
+
+# --- Replication (GTID Mode) ---
+# O server-id deve ser único em todo o cluster.
+{% if inventory_hostname in groups['primary'] %}
+server-id = 1
+gtid_domain_id = 1
+{% elif inventory_hostname in groups['replica'] %}
+server-id = 2
+gtid_domain_id = 1
+{% else %}
+server-id = 10
+gtid_domain_id = 1
+{% endif %}
+
+log-bin = mysql-bin
+binlog_format = ROW
+expire_logs_days = 7
+
+{% if inventory_hostname in groups['replica'] %}
+# Skip "Operation CREATE USER failed" errors (occurs when user already exists after dump restore)
+slave-skip-errors = 1396
+{% endif %}
+
+# --- Logs & Debugging ---
+slow_query_log = 1
+long_query_time = 2
+# log_error = /var/log/mysql/error.log

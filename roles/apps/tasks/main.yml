@@ -1,0 +1,24 @@
+---
+- name: Create app template directory
+  file:
+    path: /opt/apps/template/{{ item }}
+    state: directory
+    owner: deploy
+    group: deploy
+  loop:
+    - ""
+    - nginx
+    - app
+    - scripts
+  become: yes
+
+- name: Deploy app template files
+  template:
+    src: "project-template/{{ item }}.j2"
+    dest: "/opt/apps/template/{{ item }}"
+    owner: deploy
+    group: deploy
+  loop:
+    - docker-compose.yml
+    - .env.example
+  become: yes

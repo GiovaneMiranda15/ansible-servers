@@ -1,0 +1,44 @@
+services:
+  test-app:
+    build: .
+    container_name: sys_test_app
+    restart: unless-stopped
+    ports:
+      - "65000:5000"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "512MB"
+        reservations:
+          memory: "128MB"
+    volumes:
+      - .:/usr/src/app
+      - /usr/src/app/node_modules
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - web-network
+      - db-network
+    extra_hosts:
+      {% for host in groups['all'] %}
+      - "{{ host }}:{{ remote_endpoints[host] | default('127.0.0.1') }}"
+      {% endfor %}
+      - "host.docker.internal:host-gateway"
+    environment:
+      - PORT=5000
+      - PG_HOST={{ remote_endpoints[groups['primary'][0]] if inventory_hostname in groups['replica'] else 'sys_db_postgres' }}
+      - MYSQL_HOST={{ remote_endpoints[groups['primary'][0]] if inventory_hostname in groups['replica'] else 'sys_db_mariadb' }}
+      - REDIS_HOST=sys_db_redis
+      - MONGO_HOST=sys_db_mongodb
+      - PG_PASSWORD={{ postgres_password }}
+      - MYSQL_PASSWORD={{ mariadb_password }}
+      - REDIS_PASSWORD={{ redis_password }}
+      - MONGO_PASSWORD={{ mongodb_root_password }}
+      - SERVER_NAME={{ inventory_hostname }}
+      - SERVER_ROLE={{ 'primary' if inventory_hostname in groups['primary'] else 'replica' }}
+
+networks:
+  web-network:
+    external: true
+  db-network:
+    external: true

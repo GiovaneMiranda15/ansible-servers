@@ -1,0 +1,45 @@
+---
+- name: Deploy utility scripts
+  template:
+    src: "{{ item }}.sh.j2"
+    dest: "/opt/scripts/{{ item }}.sh"
+    owner: deploy
+    group: deploy
+    mode: "0755"
+  loop:
+    - backup-postgres
+    - restore-postgres
+    - deploy
+    - sync-data
+  become: yes
+
+- name: Configure Docker logging rotation globally
+  copy:
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "10m",
+          "max-file": "5"
+        }
+      }
+    dest: /etc/docker/daemon.json
+  become: yes
+  notify: restart docker
+
+- name: Set secondary server IP (HA)
+  set_fact:
+    secondary_host: "{{ groups['replica'][0] if inventory_hostname in groups['primary'] else groups['primary'][0] }}"
+
+- name: Set secondary server IP fact
+  set_fact:
+    secondary_server_ip: "{{ remote_endpoints[secondary_host] if replication_network_mode == 'remote' else (hostvars[secondary_host].ansible_host | default(secondary_host)) }}"
+
+- name: Setup Cron for File Synchronization
+  cron:
+    name: "Standard File Sync for HA"
+    user: "root"
+    minute: "*/15"
+    job: "/opt/scripts/sync-data.sh {{ secondary_server_ip }} > /dev/null 2>&1"
+  when: secondary_server_ip is defined
+  become: yes

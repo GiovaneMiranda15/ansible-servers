@@ -1,0 +1,125 @@
+- name: Check if agent is configured
+  stat:
+    path: /opt/infra/ci-runner/.agent
+  register: agent_configured
+
+- name: Load current agent configuration
+  slurp:
+    src: /opt/infra/ci-runner/.agent
+  register: agent_config_slurped
+  when: agent_configured.stat.exists
+  ignore_errors: yes
+
+- name: Parse agent configuration
+  set_fact:
+    current_agent_config: "{{ (agent_config_slurped.content | b64decode | replace('\ufeff', '')) | from_json }}"
+  when: agent_configured.stat.exists and agent_config_slurped.content is defined
+  ignore_errors: yes
+
+- name: Determine if reconfiguration is needed
+  set_fact:
+    needs_reconfiguration: >-
+      {{ 
+        not agent_configured.stat.exists or 
+        (current_agent_config is defined and (
+          current_agent_config.agentName != azure_agent_name or 
+          current_agent_config.poolName != (azure_agent_pool | default('Default'))
+        ))
+      }}
+
+- name: Check if agent service is installed
+  shell: "ls /etc/systemd/system/vsts.agent.*.service"
+  register: agent_service_check
+  ignore_errors: yes
+  failed_when: false
+
+- name: Cleanup old Azure Agent if reconfiguration is needed
+  block:
+    - name: Stop service
+      command: "./svc.sh stop"
+      args:
+        chdir: /opt/infra/ci-runner
+      ignore_errors: yes
+      become: yes
+
+    - name: Uninstall service
+      command: "./svc.sh uninstall"
+      args:
+        chdir: /opt/infra/ci-runner
+      ignore_errors: yes
+      become: yes
+
+    - name: Unregister agent from Azure DevOps
+      command: >
+        ./config.sh remove --unattended
+        --auth pat
+        --token {{ azure_agent_token }}
+      args:
+        chdir: /opt/infra/ci-runner
+      become: no
+      ignore_errors: yes
+      when: agent_configured.stat.exists
+  when: needs_reconfiguration
+
+- name: Ensure ci-runner directory is clean for reconfiguration
+  file:
+    path: /opt/infra/ci-runner
+    state: absent
+  become: yes
+  when: needs_reconfiguration
+
+- name: Ensure ci-runner directory exists and has correct permissions
+  file:
+    path: /opt/infra/ci-runner
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0755"
+  become: yes
+
+- name: Download Azure Agent
+  get_url:
+    url: "https://download.agent.dev.azure.com/agent/4.269.0/vsts-agent-linux-x64-4.269.0.tar.gz"
+    dest: /tmp/vsts-agent.tar.gz
+    timeout: 30
+  when: not agent_configured.stat.exists or needs_reconfiguration
+
+- name: Extract Azure Agent
+  unarchive:
+    src: /tmp/vsts-agent.tar.gz
+    dest: /opt/infra/ci-runner
+    remote_src: yes
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+  become: yes
+  when: not agent_configured.stat.exists or needs_reconfiguration
+
+- name: Configure Azure Agent
+  command: >
+    ./config.sh --unattended
+    --url {{ azure_org_url }}
+    --auth pat
+    --token {{ azure_agent_token }}
+    --pool {{ azure_agent_pool | default('Default') }}
+    --agent {{ azure_agent_name }}
+    --replace
+    --acceptTeeEula
+  args:
+    chdir: /opt/infra/ci-runner
+  become: no
+  when: (not agent_configured.stat.exists or needs_reconfiguration) and azure_agent_token is defined
+
+- name: Install Azure Agent as Service
+  command: "./svc.sh install"
+  args:
+    chdir: /opt/infra/ci-runner
+  become: yes
+  when: azure_agent_token is defined
+  ignore_errors: yes
+
+- name: Start Azure Agent Service
+  command: "./svc.sh start"
+  args:
+    chdir: /opt/infra/ci-runner
+  become: yes
+  ignore_errors: yes

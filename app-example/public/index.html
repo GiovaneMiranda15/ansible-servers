@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Infrastructure Health Dashboard</title>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: #1e293b;
+            --text-color: #f8fafc;
+            --primary: #3b82f6;
+            --success: #22c55e;
+            --error: #ef4444;
+        }
+        body {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 2rem;
+        }
+        .container {
+            max-width: 800px;
+            width: 100%;
+        }
+        h1 { margin-bottom: 2rem; text-align: center; }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+        .card {
+            background: var(--card-bg);
+            padding: 1.5rem;
+            border-radius: 12px;
+            text-align: center;
+            border: 1px solid #334155;
+            transition: transform 0.2s;
+        }
+        .card:hover { transform: translateY(-5px); }
+        .status {
+            font-weight: bold;
+            font-size: 1.2rem;
+            margin-top: 0.5rem;
+        }
+        .status.up { color: var(--success); }
+        .status.down { color: var(--error); }
+        .controls {
+            display: flex;
+            justify-content: center;
+            gap: 1rem;
+        }
+        button {
+            padding: 0.75rem 1.5rem;
+            border-radius: 8px;
+            border: none;
+            background: var(--primary);
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+        button:hover { opacity: 0.9; }
+        #logs {
+            margin-top: 2rem;
+            background: #000;
+            padding: 1rem;
+            border-radius: 8px;
+            font-family: monospace;
+            max-height: 300px;
+            overflow-y: auto;
+            border: 1px solid #334155;
+        }
+        .log-entry { margin-bottom: 0.5rem; }
+        .log-time { color: #94a3b8; margin-right: 0.5rem; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Infrastucture Health</h1>
+        
+        <div class="grid">
+            <div class="card">
+                <div>PostgreSQL</div>
+                <div id="postgres-status" class="status">Loading...</div>
+            </div>
+            <div class="card">
+                <div>MariaDB</div>
+                <div id="mariadb-status" class="status">Loading...</div>
+            </div>
+            <div class="card">
+                <div>Redis</div>
+                <div id="redis-status" class="status">Loading...</div>
+            </div>
+            <div class="card">
+                <div>MongoDB</div>
+                <div id="mongo-status" class="status">Loading...</div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button onclick="checkHealth()">Refesh Status</button>
+            <button onclick="runTest()" style="background: var(--success)">Run Replication Test</button>
+        </div>
+
+        <div id="logs">
+            <div class="log-entry">Waiting for input...</div>
+        </div>
+    </div>
+
+    <script>
+        async function log(msg) {
+            const logs = document.getElementById('logs');
+            const entry = document.createElement('div');
+            entry.className = 'log-entry';
+            entry.innerHTML = `<span class="log-time">[${new Date().toLocaleTimeString()}]</span> ${msg}`;
+            logs.prepend(entry);
+        }
+
+        async function checkHealth() {
+            log('Checking database health...');
+            try {
+                const res = await fetch('/api/health');
+                const data = await res.json();
+                
+                Object.keys(data).forEach(db => {
+                    const el = document.getElementById(`${db === 'mongodb' ? 'mongo' : db}-status`);
+                    el.innerText = data[db].toUpperCase();
+                    el.className = `status ${data[db]}`;
+                });
+                log('Health check complete.');
+            } catch (e) {
+                log(`Error: ${e.message}`);
+            }
+        }
+
+        async function runTest() {
+            log('Starting replication test write...');
+            try {
+                const res = await fetch('/api/test-write', { method: 'POST' });
+                const data = await res.json();
+                
+                log(`Test Write complete at ${data.timestamp}`);
+                Object.keys(data.results).forEach(db => {
+                    log(`${db}: ${data.results[db]}`);
+                });
+                log('Now check your replica databases for the new records!');
+            } catch (e) {
+                log(`Test Error: ${e.message}`);
+            }
+        }
+
+        // Initial check
+        checkHealth();
+        // Auto refresh every 30s
+        setInterval(checkHealth, 30000);
+    </script>
+</body>
+</html>

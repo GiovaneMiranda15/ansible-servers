@@ -1,0 +1,27 @@
+services:
+  loki:
+    image: grafana/loki:2.9.4
+    container_name: sys_loki
+    volumes:
+      - ./loki-config.yml:/etc/loki/local-config.yaml
+      - /opt/logs/loki:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - monitor-network
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:latest
+    container_name: sys_promtail
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./promtail-config.yml:/etc/promtail/config.yml
+    command: -config.file=/etc/promtail/config.yml
+    networks:
+      - monitor-network
+    restart: unless-stopped
+
+networks:
+  monitor-network:
+    external: true

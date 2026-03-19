@@ -1,0 +1,31 @@
+# PostgreSQL Host-Based Authentication Configuration File
+# =======================================================
+
+# TYPE  DATABASE        USER            ADDRESS                 METHOD
+
+# "local" is for Unix domain socket connections only
+local   all             all                                     trust
+
+# IPv4 local connections:
+host    all             all             127.0.0.1/32            trust
+
+# IPv6 local connections:
+host    all             all             ::1/128                 trust
+
+# Allow replication connections from localhost
+local   replication     all                                     trust
+host    replication     all             127.0.0.1/32            trust
+host    replication     all             ::1/128                 trust
+
+# Allow replication for the 'replica' user from the specific slave IP
+# or from the entire internal network for better flexibility.
+{% if groups['replica'] | length > 0 %}
+{% set slave_host = groups['replica'][0] %}
+{% set slave_ip = remote_endpoints[slave_host] if replication_network_mode == 'remote' else (hostvars[slave_host].ansible_host | default(slave_host)) %}
+host    replication     replica         {{ slave_ip }}{{ '/32' if slave_ip | regex_search('^[0-9.]+$') else '' }}    scram-sha-256
+{% endif %}
+host    replication     replica         192.168.122.0/24        scram-sha-256
+host    replication     replica         100.64.0.0/10           scram-sha-256
+
+# Allow all other connections with password
+host    all             all             0.0.0.0/0               scram-sha-256

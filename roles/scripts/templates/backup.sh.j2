@@ -1,0 +1,6 @@
+#!/bin/bash
+# Template for backup.sh
+echo "Starting backup process..."
+DATE=$(date +%Y%m%d_%H%M%S)
+# Example: docker exec postgres-db pg_dump -U user dbname > /opt/backups/postgres/db_$DATE.sql
+echo "Backup completed at $DATE"

@@ -1,0 +1,37 @@
+services:
+  test-app:
+    build: .
+    container_name: test-app
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "512MB"
+        reservations:
+          memory: "128MB"
+    volumes:
+      - .:/usr/src/app
+      - /usr/src/app/node_modules
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - web-network
+      - db-network
+    environment:
+      - PORT=5000
+      - PG_HOST=postgres-db
+      - MYSQL_HOST=mariadb-db
+      - REDIS_HOST=redis-db
+      - MONGO_HOST=mongodb-db
+      - PG_PASSWORD=your-company
+      - MYSQL_PASSWORD=your-company
+      - REDIS_PASSWORD=your-company
+      - MONGO_PASSWORD=your-company
+
+networks:
+  web-network:
+    external: true
+  db-network:
+    external: true

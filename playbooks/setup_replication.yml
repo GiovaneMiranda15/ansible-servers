@@ -1,0 +1,139 @@
+- name: Configure Database Replication (Master to Slave)
+  hosts: ubuntu
+  become: yes
+  vars:
+    master_host: "{{ groups['primary'][0] }}"
+    master_ip: "{{ remote_endpoints[master_host] if replication_network_mode == 'remote' else (hostvars[master_host].ansible_host | default(master_host)) }}"
+    slave_host: "{{ groups['replica'][0] }}"
+    slave_ip: "{{ remote_endpoints[slave_host] if replication_network_mode == 'remote' else (hostvars[slave_host].ansible_host | default(slave_host)) }}"
+
+  tasks:
+    # --- PostgreSQL Replication ---
+    - name: Check PostgreSQL Replication Status on Slave
+      when: inventory_hostname in groups['replica']
+      shell: docker exec sys_db_postgres psql -U your-company -d postgres -t -c 'SELECT count(*) FROM pg_stat_wal_receiver;'
+      register: pg_repl_check
+      ignore_errors: yes
+
+    - name: Configure PostgreSQL Slave
+      when:
+        - inventory_hostname in groups['replica']
+        - pg_repl_check is failed or pg_repl_check.stdout | trim == '' or pg_repl_check.stdout | trim == '0'
+      block:
+        - name: Stop PostgreSQL container on Slave
+          shell: docker stop sys_db_postgres
+          ignore_errors: yes
+
+        - name: Wipe current PostgreSQL data on Slave
+          shell: rm -rf /opt/data/postgres/*
+
+        - name: Perform pg_basebackup from Master
+          shell: |
+            docker run --rm \
+              -v /opt/data/postgres:/var/lib/postgresql/data \
+              -e PGPASSWORD={{ postgres_password }} \
+              postgres:16-alpine \
+              pg_basebackup -h {{ master_ip }} -p 65432 -U replica -D /var/lib/postgresql/data -Fp -Xs -P -R
+
+        - name: Start PostgreSQL container on Slave
+          shell: docker start sys_db_postgres
+
+    # --- MariaDB Replication (GTID Mode) ---
+    - name: Check MariaDB Slave Status
+      when: inventory_hostname in groups['replica']
+      shell: |
+        docker exec sys_db_mariadb mysql -u root -p{{ mariadb_root_password }} -e "SHOW SLAVE STATUS\G"
+      register: mariadb_slave_status
+      ignore_errors: yes
+
+    - name: Configure MariaDB Slave
+      when:
+        - inventory_hostname in groups['replica']
+        - "'Slave_IO_Running: Yes' not in mariadb_slave_status.stdout or 'Slave_SQL_Running: Yes' not in mariadb_slave_status.stdout"
+      block:
+        - name: Get MariaDB Dump from Master (Application DB only)
+          shell: "docker exec -i sys_db_mariadb mysqldump -u root -p{{ mariadb_root_password }} --master-data=1 --databases your-company --single-transaction --skip-lock-tables"
+          delegate_to: "{{ master_host }}"
+          register: mariadb_dump
+          become: yes
+
+        - name: Stop and Reset MariaDB Slave
+          shell: "docker exec sys_db_mariadb mysql -u root -p{{ mariadb_root_password }} -e 'STOP SLAVE; RESET SLAVE ALL; RESET MASTER;'"
+          ignore_errors: yes
+
+        - name: Restore Dump on Slave
+          shell: "docker exec -i sys_db_mariadb mysql -u root -p{{ mariadb_root_password }}"
+          args:
+            stdin: "{{ mariadb_dump.stdout }}"
+
+        - name: Start MariaDB Replication (Idempotent Mode)
+          shell: |
+            docker exec sys_db_mariadb mysql -u root -p{{ mariadb_root_password }} -e "
+              STOP SLAVE;
+              SET GLOBAL slave_exec_mode = IDEMPOTENT;
+              CHANGE MASTER TO 
+                MASTER_HOST='{{ master_ip }}', 
+                MASTER_PORT=65306,
+                MASTER_USER='replica', 
+                MASTER_PASSWORD='{{ mariadb_password }}',
+                MASTER_USE_GTID=slave_pos;
+              START SLAVE;
+            "
+
+    # --- MongoDB Replication ---
+    - name: Initialize and Configure MongoDB Replica Set
+      when: inventory_hostname in groups['primary']
+      shell: |
+        {% set primary_host = groups['primary'][0] %}
+        {% set slave_host = groups['replica'][0] %}
+        {% set primary_ip = remote_endpoints[primary_host] if replication_network_mode == 'remote' else (hostvars[primary_host].ansible_host | default(primary_host)) %}
+        {% set slave_ip = remote_endpoints[slave_host] if replication_network_mode == 'remote' else (hostvars[slave_host].ansible_host | default(slave_host)) %}
+
+        docker exec sys_db_mongodb mongo -u {{ mongodb_root_user }} -p {{ mongodb_root_password }} --authenticationDatabase admin --eval "
+          let status;
+          try {
+            status = rs.status();
+          } catch (e) {
+            print('Initializing new replica set...');
+            rs.initiate({
+              _id: 'rs0',
+              members: [{ _id: 0, host: 'mongodb-node-{{ primary_ip | replace('.', '-') }}:27017' }]
+            });
+            // Wait for it to become primary
+            for(let i=0; i<30; i++) {
+              sleep(1000);
+              if(rs.isMaster().ismaster) break;
+            }
+            status = rs.status();
+          }
+
+          const primaryHost = 'mongodb-node-{{ primary_ip | replace('.', '-') }}:27017';
+          const slaveHost = 'mongodb-node-{{ slave_ip | replace('.', '-') }}:27017';
+          
+          let cfg = rs.conf();
+          // Ensure we don't have duplicates or wrong members
+          cfg.members = [
+            { _id: 0, host: primaryHost, priority: 2 },
+            { _id: 1, host: slaveHost, priority: 1 }
+          ];
+          
+          print('Applying clean configuration...');
+          rs.reconfig(cfg, { force: true });
+        "
+      register: mongo_repl_result
+      changed_when: "'Applying clean configuration' in mongo_repl_result.stdout or 'Initializing' in mongo_repl_result.stdout"
+
+    # --- Redis Replication ---
+    - name: Check Redis Replication Status
+      when: inventory_hostname in groups['replica']
+      shell: docker exec sys_db_redis redis-cli -a {{ redis_password }} info replication
+      register: redis_repl_status
+      ignore_errors: yes
+
+    - name: Configure Redis Replica
+      when:
+        - inventory_hostname in groups['replica']
+        - "'role:slave' not in redis_repl_status.stdout or 'master_link_status:up' not in redis_repl_status.stdout"
+      shell: |
+        docker exec sys_db_redis redis-cli -a {{ redis_password }} REPLICAOF {{ master_ip }} 65379
+      become: yes

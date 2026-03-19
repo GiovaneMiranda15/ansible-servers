@@ -1,0 +1,40 @@
+# --- PostgreSQL Performance Tuning ---
+# Otimizado para alta performance e estabilidade no {{ server_domain }}
+
+# listen_addresses: '*' permite conexões de qualquer interface na rede interna do Docker.
+listen_addresses = '*'
+
+# max_connections: Limite máximo de conexões simultâneas.
+max_connections = 100
+
+# Memory Management (Basado no padrão de 4GB-8GB RAM do servidor)
+shared_buffers = {{ postgres_shared_buffers | default('1GB') }}
+effective_cache_size = {{ postgres_effective_cache_size | default('3GB') }}
+maintenance_work_mem = 256MB
+checkpoint_completion_target = 0.9
+wal_buffers = 16MB
+default_statistics_target = 100
+random_page_cost = 1.1
+effective_io_concurrency = 200
+work_mem = {{ postgres_work_mem | default('16MB') }}
+
+# Write Ahead Log (WAL)
+min_wal_size = 1GB
+max_wal_size = 4GB
+
+# --- Replication (Master/HA Readiness) ---
+# wal_level: 'replica' permite que o banco seja a fonte de uma replicação via streaming.
+wal_level = replica
+max_wal_senders = 10
+max_replication_slots = 10
+hot_standby = on
+archive_mode = on
+archive_command = 'test ! -f /archive/%f && cp %p /archive/%f'
+
+# --- Logging & Audit ---
+log_destination = 'stderr'
+logging_collector = on
+log_directory = 'log'
+log_filename = 'postgresql-%Y-%m-%d_%H%M%S.log'
+log_statement = 'none' # Não logar todas as queries para evitar excesso de I/O
+log_min_duration_statement = 1000 # Logar queries lentas que levam mais de 1 segundo

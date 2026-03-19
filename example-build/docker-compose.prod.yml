@@ -1,0 +1,30 @@
+services:
+  api-inventario:
+    image: dockerCompany.azurecr.io/api-inventario:latest
+    container_name: api-inventario
+    restart: always
+    env_file:
+      - /home/your-company/servidor/sistemas/inventario/.env
+    environment:
+      - NODE_ENV=production
+      - TZ=America/Cuiaba
+      - DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}?sslmode=disable
+      - JWT_SECRET=${JWT_SECRET}
+    ports:
+      - "${PORT}:${PORT}"
+    healthcheck:
+      test: ["CMD", "sh", "-c", "curl -f http://localhost:${PORT}/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - web-network
+
+networks:
+  web-network:
+    external: true

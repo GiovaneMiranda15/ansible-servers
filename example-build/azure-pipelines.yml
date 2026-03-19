@@ -1,0 +1,120 @@
+trigger:
+  branches:
+    include:
+      - main
+      - staging
+      - development
+
+variables:
+  - group: Company-Infrastructure
+  - name: IMAGE_TAG
+    value: "$(Build.SourceVersion)"
+  - name: ACR_LOGIN
+    value: dockerCompany.azurecr.io
+  - name: ACR_REPOSITORY
+    value: api-inventario
+  - name: ACR_IMAGE
+    value: $(ACR_LOGIN)/$(ACR_REPOSITORY)
+
+stages:
+  # ---------- DEVELOPMENT: BUILD & TEST ----------
+  - stage: BuildAndTest
+    displayName: "Development: Build and Test"
+    condition: eq(variables['Build.SourceBranch'], 'refs/heads/development')
+    jobs:
+      - job: TestJob
+        pool:
+          name: Servidor
+          demands: agent.name -equals servidor-Company-Infrastructure
+        steps:
+          - script: |
+              npm ci
+              npm run lint || true
+              npm test || true
+            displayName: "Run Tests"
+
+  # ---------- STAGING: BUILD, PUSH & DEPLOY ----------
+  - stage: StagingDeployment
+    displayName: "Staging: Build and Deploy"
+    condition: eq(variables['Build.SourceBranch'], 'refs/heads/staging')
+    jobs:
+      - job: BuildAndPushStg
+        displayName: "Build and Push Staging"
+        pool:
+          vmImage: 'ubuntu-latest' # Or use the server agent
+        steps:
+          - task: Docker@2
+            displayName: "Build and Push Image"
+            inputs:
+              containerRegistry: "SERVICE_CONNECTION_DOCKER"
+              repository: $(ACR_REPOSITORY)
+              command: "buildAndPush"
+              Dockerfile: "$(Build.SourcesDirectory)/example-build/Dockerfile"
+              buildContext: "$(Build.SourcesDirectory)/example-build"
+              tags: |
+                staging
+                $(IMAGE_TAG)
+
+      - job: DeployStaging
+        displayName: "Deploy to Staging VM"
+        dependsOn: BuildAndPushStg
+        pool:
+          name: Servidor
+          demands: agent.name -equals servidor-Company-Infrastructure # Or target specific agent for [standalone]
+        steps:
+          - script: |
+              mkdir -p /home/your-company/servidor/sistemas/inventario
+              cp example-build/docker-compose.staging.yml /home/your-company/servidor/sistemas/inventario/docker-compose.yml
+              
+              echo "LOGGING IN TO ACR..."
+              echo "$(ACR_PASSWORD)" | docker login $(ACR_LOGIN) -u $(ACR_USERNAME) --password-stdin
+              
+              docker compose -f /home/your-company/servidor/sistemas/inventario/docker-compose.yml pull
+              docker compose -f /home/your-company/servidor/sistemas/inventario/docker-compose.yml up -d --remove-orphans
+            displayName: "Deploy to Standalone Server"
+
+  # ---------- PRODUCTION: BUILD, PUSH & DEPLOY ----------
+  - stage: ProductionDeployment
+    displayName: "Production: Build and Deploy"
+    condition: eq(variables['Build.SourceBranch'], 'refs/heads/main')
+    jobs:
+      - job: BuildAndPushProd
+        displayName: "Build and Push Production"
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - task: Docker@2
+            displayName: "Build and Push Image"
+            inputs:
+              containerRegistry: "SERVICE_CONNECTION_DOCKER"
+              repository: $(ACR_REPOSITORY)
+              command: "buildAndPush"
+              Dockerfile: "$(Build.SourcesDirectory)/example-build/Dockerfile"
+              buildContext: "$(Build.SourcesDirectory)/example-build"
+              tags: |
+                latest
+                $(IMAGE_TAG)
+
+      - job: DeployProduction
+        displayName: "Deploy to Production VMs"
+        dependsOn: BuildAndPushProd
+        pool:
+          name: Servidor
+          demands: agent.name -equals servidor-Company-Infrastructure
+        steps:
+          - script: |
+              # This script assumes the agent is on 'primary' or can SSH to it.
+              # In a real HA setup, you'd deploy to BOTH primary and replica.
+              
+              mkdir -p /home/your-company/servidor/sistemas/inventario
+              cp example-build/docker-compose.prod.yml /home/your-company/servidor/sistemas/inventario/docker-compose.yml
+              
+              echo "LOGGING IN TO ACR..."
+              echo "$(ACR_PASSWORD)" | docker login $(ACR_LOGIN) -u $(ACR_USERNAME) --password-stdin
+              
+              docker compose -f /home/your-company/servidor/sistemas/inventario/docker-compose.yml pull
+              docker compose -f /home/your-company/servidor/sistemas/inventario/docker-compose.yml up -d --remove-orphans
+              
+              # Optional: SSH to replica and deploy there too
+              # ssh your-company@replica "docker login ... && docker compose pull && docker compose up -d"
+            displayName: "Deploy to Primary/Replica Servers"

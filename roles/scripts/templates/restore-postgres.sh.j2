@@ -1,0 +1,28 @@
+#!/bin/bash
+# /opt/scripts/restore-postgres.sh
+# Usage: ./restore-postgres.sh <container_name> <db_user> <db_name> <backup_file>
+
+CONTAINER=$1
+USER=$2
+DB=$3
+FILE=$4
+
+if [ -z "$CONTAINER" ] || [ -z "$USER" ] || [ -z "$DB" ] || [ -z "$FILE" ]; then
+    echo "Usage: $0 <container_name> <db_user> <db_name> <backup_file>"
+    exit 1
+fi
+
+if [ ! -f "$FILE" ]; then
+    echo "Error: Backup file $FILE not found."
+    exit 1
+fi
+
+echo "Restoring $DB in $CONTAINER from $FILE..."
+cat $FILE | docker exec -i $CONTAINER psql -U $USER $DB
+
+if [ $? -eq 0 ]; then
+    echo "Restore completed successfully."
+else
+    echo "Restore failed!"
+    exit 1
+fi

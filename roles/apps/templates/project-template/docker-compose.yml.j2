@@ -1,0 +1,22 @@
+services:
+  app:
+    image: nginx:alpine # Template image
+    container_name: ${APP_NAME}-app
+    restart: unless-stopped
+    env_file: .env
+    networks:
+      - web-network
+      - db-network
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  web-network:
+    external: true
+  db-network:
+    external: true

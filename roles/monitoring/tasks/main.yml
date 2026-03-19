@@ -1,0 +1,65 @@
+---
+- name: Create monitoring configuration directory
+  file:
+    path: /opt/infra/monitoring
+    state: directory
+    mode: "0755"
+
+- name: Deploy Alertmanager configuration
+  template:
+    src: alertmanager.yml.j2
+    dest: /opt/infra/monitoring/alertmanager.yml
+  become: yes
+
+- name: Deploy Prometheus alerting rules
+  template:
+    src: alerts.yml.j2
+    dest: /opt/infra/monitoring/alerts.yml
+  become: yes
+
+- name: Deploy Prometheus configuration
+  template:
+    src: prometheus.yml.j2
+    dest: /opt/infra/monitoring/prometheus.yml
+  become: yes
+
+- name: Create Nginx configs for Monitoring UIs
+  template:
+    src: "monitoring_ui.conf.j2"
+    dest: "/opt/infra/nginx/conf.d/{{ item.name }}.conf"
+    owner: deploy
+    group: deploy
+  loop:
+    - { name: 'grafana', service: 'sys_grafana', port: 3000 }
+    - { name: 'prometheus', service: 'sys_prometheus', port: 9090 }
+  become: yes
+
+- name: Deploy Monitoring docker-compose
+  template:
+    src: docker-compose.yml.j2
+    dest: /opt/infra/monitoring/docker-compose.yml
+  become: yes
+
+- name: Install node_exporter on host
+  apt:
+    name: prometheus-node-exporter
+    state: present
+  become: yes
+
+- name: Ensure node_exporter is started and enabled
+  service:
+    name: prometheus-node-exporter
+    state: started
+    enabled: yes
+  become: yes
+
+- name: Start monitoring stack
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/monitoring
+    state: present
+
+- name: Restart Nginx to apply Monitoring configs
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/nginx
+    state: restarted
+  become: yes

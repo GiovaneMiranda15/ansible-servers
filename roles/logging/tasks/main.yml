@@ -1,0 +1,42 @@
+---
+- name: Create Logging directory structure
+  file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('deploy') }}"
+    group: "{{ item.group | default('deploy') }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop:
+    - { path: '/opt/infra/logging' }
+    - { path: '/opt/logs/loki', owner: '10001', group: '10001' }
+  become: yes
+
+- name: Deploy Loki configuration
+  template:
+    src: loki-config.yml.j2
+    dest: /opt/infra/logging/loki-config.yml
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Deploy Promtail configuration
+  template:
+    src: promtail-config.yml.j2
+    dest: /opt/infra/logging/promtail-config.yml
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Deploy Logging docker-compose
+  template:
+    src: docker-compose.yml.j2
+    dest: /opt/infra/logging/docker-compose.yml
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Start Logging Stack
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/logging
+    state: present
+  become: yes

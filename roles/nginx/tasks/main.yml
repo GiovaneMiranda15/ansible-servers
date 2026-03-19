@@ -1,0 +1,62 @@
+---
+- name: Uninstall host-level Nginx
+  apt:
+    name: nginx
+    state: absent
+    purge: yes
+  become: yes
+
+- name: Create Nginx directory structure
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: deploy
+    group: deploy
+  loop:
+    - /opt/infra/nginx
+    - /opt/infra/nginx/conf.d
+  become: yes
+
+- name: Deploy Nginx configuration
+  template:
+    src: nginx.conf.j2
+    dest: /opt/infra/nginx/nginx.conf
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Deploy Nginx docker-compose
+  template:
+    src: docker-compose.yml.j2
+    dest: /opt/infra/nginx/docker-compose.yml
+    owner: deploy
+    group: deploy
+  become: yes
+
+# SSL Certificate management removed (handled by Cloudflare Tunnel)
+
+- name: Create default proxy config (HTTP Only)
+  copy:
+    content: |
+      server {
+          listen 80 default_server;
+          server_name _;
+
+          access_log /var/log/nginx/access.log;
+          error_log /var/log/nginx/error.log;
+
+          location / {
+              root   /usr/share/nginx/html;
+              index  index.html index.htm;
+          }
+      }
+    dest: /opt/infra/nginx/conf.d/default.conf
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Start Dockerized Nginx
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/nginx
+    state: present
+  become: yes

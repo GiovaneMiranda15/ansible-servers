@@ -1,0 +1,40 @@
+---
+- name: Create Management directory structure
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: deploy
+    group: deploy
+    mode: '0755'
+  loop:
+    - /opt/infra/management
+    - /opt/data/portainer
+  become: yes
+
+- name: Deploy Management docker-compose
+  template:
+    src: docker-compose.yml.j2
+    dest: /opt/infra/management/docker-compose.yml
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Create Nginx config for Portainer
+  template:
+    src: portainer.conf.j2
+    dest: /opt/infra/nginx/conf.d/portainer.conf
+    owner: deploy
+    group: deploy
+  become: yes
+
+- name: Start Management Stack
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/management
+    state: present
+  become: yes
+
+- name: Restart Nginx to apply Portainer config
+  community.docker.docker_compose_v2:
+    project_src: /opt/infra/nginx
+    state: restarted
+  become: yes
